@@ -23,7 +23,6 @@ const CLIENT_ID = process.env.CLIENT_ID;
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-// Global file to save accounts to
 const ACCOUNTS_FILE = path.join(__dirname, 'full_accounts.json');
 
 function generateRandomId(length = 12) {
@@ -76,17 +75,13 @@ async function genAccount(accountId) {
         if (result?.data?.SessionTicket) {
           const ticket = result.data.SessionTicket;
           const playFabId = result.data.PlayFabId || 'Unknown';
-          
-          // Save the FULL raw JSON to the file, exactly like the python script
           fs.appendFileSync(ACCOUNTS_FILE, JSON.stringify(result, null, 4) + ',\n');
-          
           return {
             ok: true,
             accountId,
             playFabId,
             ticket,
-            // Save the full raw result so we can output it later
-            raw: result 
+            raw: result
           };
         }
         return { ok: false, summary: `[FAILED] ID: ${accountId} | No ticket in response.` };
@@ -107,12 +102,11 @@ async function genAccount(accountId) {
   return { ok: false, summary: `[FAILED] ID: ${accountId} | Max retries (rate limited).` };
 }
 
-// --- Slash command registration ---
 const commands = [
   new SlashCommandBuilder()
     .setName('genui')
     .setDescription('Spawns the account generator panel')
-    .setDefaultMemberPermissions(0) // Allows everyone to use it
+    .setDefaultMemberPermissions(0)
     .toJSON()
 ];
 
@@ -133,7 +127,6 @@ client.once('ready', () => {
 
 client.on('interactionCreate', async (interaction) => {
   
-  // 1. Spawn the UI Panel
   if (interaction.isChatInputCommand() && interaction.commandName === 'genui') {
     const embed = new EmbedBuilder()
       .setTitle('Account Generator')
@@ -151,7 +144,6 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
-  // 2. User clicks the button -> Show Modal asking for amount
   if (interaction.isButton() && interaction.customId === 'open_gen_modal') {
     const modal = new ModalBuilder()
       .setCustomId('gen_modal_submit')
@@ -173,17 +165,16 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
-  // 3. User submits the Modal
   if (interaction.isModalSubmit() && interaction.customId === 'gen_modal_submit') {
     const amountStr = interaction.fields.getTextInputValue('amount_input');
     let amount = parseInt(amountStr);
     
     if (isNaN(amount) || amount < 1) amount = 1;
-    if (amount > 20) amount = 20; // Cap at 20 to prevent abuse/timeouts
+    if (amount > 20) amount = 20;
 
+    // ACKNOWLEDGE THE INTERACTION IMMEDIATELY
     await interaction.deferReply({ ephemeral: true });
 
-    // Clear the file for this run
     fs.writeFileSync(ACCOUNTS_FILE, '');
 
     const results = [];
@@ -191,7 +182,7 @@ client.on('interactionCreate', async (interaction) => {
       const id = generateRandomId();
       const r = await genAccount(id);
       results.push(r);
-      await new Promise(resolve => setTimeout(resolve, 500)); // Small delay
+      await new Promise(resolve => setTimeout(resolve, 500));
     }
 
     const success = results.filter(r => r.ok).length;
@@ -208,7 +199,6 @@ client.on('interactionCreate', async (interaction) => {
 
     const files = [];
     if (success > 0 && fs.existsSync(ACCOUNTS_FILE)) {
-      // Rename file for this specific user so they know it's theirs
       files.push(new AttachmentBuilder(ACCOUNTS_FILE, { name: `accounts_${interaction.user.username}.json` }));
     }
 
