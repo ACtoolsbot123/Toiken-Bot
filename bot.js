@@ -51,7 +51,7 @@ async function genAccount(accountId) {
       GetUserVirtualCurrency: false
     },
     OS: 'Android OS 14 / API-34',
-    TitleId: '11dd05'
+    TitleId: '18f10d'
   };
 
   const url =
