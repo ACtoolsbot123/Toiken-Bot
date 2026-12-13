@@ -10,7 +10,8 @@ http.createServer((req, res) => {
 
 const {
   Client, GatewayIntentBits, REST, Routes,
-  SlashCommandBuilder, EmbedBuilder, AttachmentBuilder
+  SlashCommandBuilder, EmbedBuilder, AttachmentBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -103,17 +104,9 @@ async function genAccount(accountId) {
 // --- Slash command registration ---
 const commands = [
   new SlashCommandBuilder()
-    .setName('gen')
-    .setDescription('Generate accounts')
-    .setDefaultMemberPermissions(0) // <--- THIS MAKES IT PUBLIC FOR EVERYONE
-    .addSubcommand(sub =>
-      sub
-        .setName('acc')
-        .setDescription('Generate N accounts')
-        .addIntegerOption(o =>
-          o.setName('amount').setDescription('How many accounts (1-20)').setRequired(true).setMinValue(1).setMaxValue(20)
-        )
-    )
+    .setName('genui')
+    .setDescription('Spawns the account generator panel')
+    .setDefaultMemberPermissions(0) // Allows everyone to use it
     .toJSON()
 ];
 
@@ -133,49 +126,67 @@ client.once('ready', () => {
 });
 
 client.on('interactionCreate', async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
-  if (interaction.commandName !== 'gen') return;
+  // 1. Handle the /genui command to spawn the panel
+  if (interaction.isChatInputCommand() && interaction.commandName === 'genui') {
+    const embed = new EmbedBuilder()
+      .setTitle('Account Generator')
+      .setDescription('Click the button below to generate a new account.')
+      .setColor(0x0099FF);
 
-  const sub = interaction.options.getSubcommand();
-  if (sub !== 'acc') return;
+    const button = new ButtonBuilder()
+      .setCustomId('generate_acc')
+      .setLabel('Gen Account')
+      .setStyle(ButtonStyle.Primary);
 
-  const amount = interaction.options.getInteger('amount');
-  await interaction.deferReply({ ephemeral: false });
+    const row = new ActionRowBuilder().addComponents(button);
 
-  // Reset file for this run
-  fs.writeFileSync(ACCOUNTS_FILE, '');
+    await interaction.reply({ embeds: [embed], components: [row] });
+    return;
+  }
 
-  const results = [];
-  for (let i = 0; i < amount; i++) {
+  // 2. Handle the button click
+  if (interaction.isButton() && interaction.customId === 'generate_acc') {
+    // Acknowledge the click so Discord doesn't show "Interaction Failed"
+    await interaction.deferReply({ ephemeral: true });
+
+    // We only generate 1 account per click to keep it simple and fast
     const id = generateRandomId();
     const r = await genAccount(id);
-    results.push(r);
-    await new Promise(r => setTimeout(r, 500));
+
+    if (r.ok) {
+      const embed = new EmbedBuilder()
+        .setTitle('Account Generated')
+        .setColor(0x4ade80)
+        .addFields(
+          { name: 'PlayFab ID', value: r.playFabId, inline: true },
+          { name: 'Session Ticket', value: `\`${r.ticket}\`` }
+        )
+        .setTimestamp();
+
+      const files = [];
+      if (fs.existsSync(ACCOUNTS_FILE)) {
+        // We only want to send the LATEST generated account file, not the whole history
+        // So we create a temporary file with just the newest result for the attachment
+        const tempFile = path.join(__dirname, 'latest_account.json');
+        fs.writeFileSync(tempFile, JSON.stringify(r, null, 4));
+        files.push(new AttachmentBuilder(tempFile, { name: 'account.json' }));
+      }
+
+      await interaction.editReply({ embeds: [embed], files });
+      
+      // Clean up the temp file
+      if (fs.existsSync(path.join(__dirname, 'latest_account.json'))) {
+          fs.unlinkSync(path.join(__dirname, 'latest_account.json'));
+      }
+
+    } else {
+      const embed = new EmbedBuilder()
+        .setTitle('Generation Failed')
+        .setDescription(r.summary)
+        .setColor(0xf87171);
+      await interaction.editReply({ embeds: [embed] });
+    }
   }
-
-  const success = results.filter(r => r.ok).length;
-  const lines = results.map(r => r.summary);
-
-  const embed = new EmbedBuilder()
-    .setTitle('Account Generation Complete')
-    .setColor(success > 0 ? 0x4ade80 : 0xf87171)
-    .addFields(
-      { name: 'Requested', value: `${amount}`, inline: true },
-      { name: 'Success', value: `${success}`, inline: true },
-      { name: 'Failed', value: `${amount - success}`, inline: true }
-    )
-    .setTimestamp();
-
-  const files = [];
-  if (success > 0 && fs.existsSync(ACCOUNTS_FILE)) {
-    files.push(new AttachmentBuilder(ACCOUNTS_FILE, { name: 'full_accounts.json' }));
-  }
-
-  // Truncate summary if too long
-  const summaryText = lines.join('\n').slice(0, 1000);
-  embed.addFields({ name: 'Log', value: '```' + summaryText + '```' });
-
-  await interaction.editReply({ embeds: [embed], files });
 });
 
 (async () => {
