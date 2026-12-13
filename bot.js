@@ -1,4 +1,14 @@
 require('dotenv').config();
+
+// --- Render Web Service Fix ---
+// This tiny web server keeps Render happy so it doesn't shut down the bot.
+const http = require('http');
+http.createServer((req, res) => {
+  res.write("Bot is online!");
+  res.end();
+}).listen(process.env.PORT || 3000);
+// ------------------------------
+
 const {
   Client, GatewayIntentBits, REST, Routes,
   SlashCommandBuilder, EmbedBuilder, AttachmentBuilder
