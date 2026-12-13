@@ -11,7 +11,8 @@ http.createServer((req, res) => {
 const {
   Client, GatewayIntentBits, REST, Routes,
   SlashCommandBuilder, EmbedBuilder, AttachmentBuilder,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ModalBuilder, TextInputBuilder, TextInputStyle
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -22,6 +23,7 @@ const CLIENT_ID = process.env.CLIENT_ID;
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
+// Global file to save accounts to
 const ACCOUNTS_FILE = path.join(__dirname, 'full_accounts.json');
 
 function generateRandomId(length = 12) {
@@ -74,31 +76,35 @@ async function genAccount(accountId) {
         if (result?.data?.SessionTicket) {
           const ticket = result.data.SessionTicket;
           const playFabId = result.data.PlayFabId || 'Unknown';
+          
+          // Save the FULL raw JSON to the file, exactly like the python script
           fs.appendFileSync(ACCOUNTS_FILE, JSON.stringify(result, null, 4) + ',\n');
+          
           return {
             ok: true,
             accountId,
             playFabId,
             ticket,
-            summary: `[SUCCESS] ID: ${accountId} | PlayFabID: ${playFabId} | Ticket: ${ticket.slice(0, 20)}...`
+            // Save the full raw result so we can output it later
+            raw: result 
           };
         }
-        return { ok: false, accountId, summary: `[FAILED] ID: ${accountId} | No ticket in response.` };
+        return { ok: false, summary: `[FAILED] ID: ${accountId} | No ticket in response.` };
       } else if (res.status === 429) {
         const wait = (attempt + 1) * 3000;
         await new Promise(r => setTimeout(r, wait));
         continue;
       } else {
-        return { ok: false, accountId, summary: `[FAILED] ID: ${accountId} | HTTP ${res.status}` };
+        return { ok: false, summary: `[FAILED] ID: ${accountId} | HTTP ${res.status}` };
       }
     } catch (err) {
       if (attempt === maxRetries - 1) {
-        return { ok: false, accountId, summary: `[ERROR] ID: ${accountId} | ${err.message}` };
+        return { ok: false, summary: `[ERROR] ID: ${accountId} | ${err.message}` };
       }
       await new Promise(r => setTimeout(r, 2000));
     }
   }
-  return { ok: false, accountId, summary: `[FAILED] ID: ${accountId} | Max retries (rate limited).` };
+  return { ok: false, summary: `[FAILED] ID: ${accountId} | Max retries (rate limited).` };
 }
 
 // --- Slash command registration ---
@@ -126,16 +132,17 @@ client.once('ready', () => {
 });
 
 client.on('interactionCreate', async (interaction) => {
-  // 1. Handle the /genui command to spawn the panel
+  
+  // 1. Spawn the UI Panel
   if (interaction.isChatInputCommand() && interaction.commandName === 'genui') {
     const embed = new EmbedBuilder()
       .setTitle('Account Generator')
-      .setDescription('Click the button below to generate a new account.')
+      .setDescription('Click the button below to generate accounts.')
       .setColor(0x0099FF);
 
     const button = new ButtonBuilder()
-      .setCustomId('generate_acc')
-      .setLabel('Gen Account')
+      .setCustomId('open_gen_modal')
+      .setLabel('Gen Accounts')
       .setStyle(ButtonStyle.Primary);
 
     const row = new ActionRowBuilder().addComponents(button);
@@ -144,48 +151,68 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
-  // 2. Handle the button click
-  if (interaction.isButton() && interaction.customId === 'generate_acc') {
-    // Acknowledge the click so Discord doesn't show "Interaction Failed"
+  // 2. User clicks the button -> Show Modal asking for amount
+  if (interaction.isButton() && interaction.customId === 'open_gen_modal') {
+    const modal = new ModalBuilder()
+      .setCustomId('gen_modal_submit')
+      .setTitle('Generate Accounts');
+
+    const amountInput = new TextInputBuilder()
+      .setCustomId('amount_input')
+      .setLabel('How many accounts? (1-20)')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(1)
+      .setMaxLength(2)
+      .setRequired(true)
+      .setPlaceholder('e.g., 5');
+
+    const firstActionRow = new ActionRowBuilder().addComponents(amountInput);
+    modal.addComponents(firstActionRow);
+
+    await interaction.showModal(modal);
+    return;
+  }
+
+  // 3. User submits the Modal
+  if (interaction.isModalSubmit() && interaction.customId === 'gen_modal_submit') {
+    const amountStr = interaction.fields.getTextInputValue('amount_input');
+    let amount = parseInt(amountStr);
+    
+    if (isNaN(amount) || amount < 1) amount = 1;
+    if (amount > 20) amount = 20; // Cap at 20 to prevent abuse/timeouts
+
     await interaction.deferReply({ ephemeral: true });
 
-    // We only generate 1 account per click to keep it simple and fast
-    const id = generateRandomId();
-    const r = await genAccount(id);
+    // Clear the file for this run
+    fs.writeFileSync(ACCOUNTS_FILE, '');
 
-    if (r.ok) {
-      const embed = new EmbedBuilder()
-        .setTitle('Account Generated')
-        .setColor(0x4ade80)
-        .addFields(
-          { name: 'PlayFab ID', value: r.playFabId, inline: true },
-          { name: 'Session Ticket', value: `\`${r.ticket}\`` }
-        )
-        .setTimestamp();
-
-      const files = [];
-      if (fs.existsSync(ACCOUNTS_FILE)) {
-        // We only want to send the LATEST generated account file, not the whole history
-        // So we create a temporary file with just the newest result for the attachment
-        const tempFile = path.join(__dirname, 'latest_account.json');
-        fs.writeFileSync(tempFile, JSON.stringify(r, null, 4));
-        files.push(new AttachmentBuilder(tempFile, { name: 'account.json' }));
-      }
-
-      await interaction.editReply({ embeds: [embed], files });
-      
-      // Clean up the temp file
-      if (fs.existsSync(path.join(__dirname, 'latest_account.json'))) {
-          fs.unlinkSync(path.join(__dirname, 'latest_account.json'));
-      }
-
-    } else {
-      const embed = new EmbedBuilder()
-        .setTitle('Generation Failed')
-        .setDescription(r.summary)
-        .setColor(0xf87171);
-      await interaction.editReply({ embeds: [embed] });
+    const results = [];
+    for (let i = 0; i < amount; i++) {
+      const id = generateRandomId();
+      const r = await genAccount(id);
+      results.push(r);
+      await new Promise(resolve => setTimeout(resolve, 500)); // Small delay
     }
+
+    const success = results.filter(r => r.ok).length;
+
+    const embed = new EmbedBuilder()
+      .setTitle('Generation Complete')
+      .setColor(success > 0 ? 0x4ade80 : 0xf87171)
+      .addFields(
+        { name: 'Requested', value: `${amount}`, inline: true },
+        { name: 'Success', value: `${success}`, inline: true },
+        { name: 'Failed', value: `${amount - success}`, inline: true }
+      )
+      .setTimestamp();
+
+    const files = [];
+    if (success > 0 && fs.existsSync(ACCOUNTS_FILE)) {
+      // Rename file for this specific user so they know it's theirs
+      files.push(new AttachmentBuilder(ACCOUNTS_FILE, { name: `accounts_${interaction.user.username}.json` }));
+    }
+
+    await interaction.editReply({ embeds: [embed], files });
   }
 });
 
