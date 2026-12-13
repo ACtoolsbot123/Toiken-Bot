@@ -1,216 +1,45 @@
-require('dotenv').config();
+==> Downloading cache...
+==> Cloning from https://github.com/ACtoolsbot123/Toiken-Bot
+==> Checking out commit 0217be1d0c76aa747c37c4359108c1051b058f91 in branch main
+==> Downloaded and extracted 16 MiB cache in 0s.
+==> Requesting Node.js version >=18
+==> Using Node.js version 26.15.0 via /opt/render/project/src/package.json
+==> Docs on specifying a Node.js version: https://render.com/docs/node-version
+==> Installing Node.js version 26.15.0...
+==> Running build command 'npm install'...
 
-// --- Render Web Service Fix ---
-const http = require('http');
-http.createServer((req, res) => {
-  res.write("Bot is online!");
-  res.end();
-}).listen(process.env.PORT || 3000);
-// ------------------------------
+changed 82 packages, and audited 109 packages in 2s
 
-const {
-  Client, GatewayIntentBits, REST, Routes,
-  SlashCommandBuilder, EmbedBuilder, AttachmentBuilder,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  ModalBuilder, TextInputBuilder, TextInputStyle
-} = require('discord.js');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+28 packages are looking for funding
+  run `npm fund` for details
 
-const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.CLIENT_ID;
+2 high severity vulnerabilities
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+To address all issues, run:
+  npm audit fix
 
-const ACCOUNTS_FILE = path.join(__dirname, 'full_accounts.json');
+Run `npm audit` for details.
+==> Uploading build...
+==> Uploaded in 1.4s. Compression took 0.7s
+==> Build successful 🎉
+==> Deploying...
+==> Setting WEB_CONCURRENCY=1 by default, based on available CPUs in the instance
+==> Running 'npm run start'
 
-function generateRandomId(length = 12) {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  const bytes = crypto.randomBytes(length);
-  for (let i = 0; i < length; i++) out += chars[bytes[i] % chars.length];
-  return out;
-}
+> discord-link-blocker@1.0.0 start
+> node bot.js
 
-async function genAccount(accountId) {
-  const payload = {
-    CustomId: accountId,
-    AndroidDevice: 'Oculus Quest 3s',
-    AndroidDeviceId: accountId,
-    CreateAccount: true,
-    InfoRequestParameters: {
-      GetCharacterInventories: false,
-      GetCharacterList: false,
-      GetPlayerProfile: true,
-      GetPlayerStatistics: false,
-      GetTitleData: false,
-      GetUserAccountInfo: false,
-      GetUserData: true,
-      GetUserInventory: false,
-      GetUserReadOnlyData: false,
-      GetUserVirtualCurrency: false
-    },
-    OS: 'Android OS 14 / API-34',
-    TitleId: '11dd05'
-  };
-
-  const url =
-    'https://18f10d.playfabapi.com/Client/LoginWithCustomID' +
-    '?sdk=UnitySDK-2.206.241122&engine=2022.3.55f1&platform=Android';
-
-  const maxRetries = 5;
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15000)
-      });
-
-      if (res.status === 200) {
-        const result = await res.json();
-        if (result?.data?.SessionTicket) {
-          const ticket = result.data.SessionTicket;
-          const playFabId = result.data.PlayFabId || 'Unknown';
-          fs.appendFileSync(ACCOUNTS_FILE, JSON.stringify(result, null, 4) + ',\n');
-          return {
-            ok: true,
-            accountId,
-            playFabId,
-            ticket,
-            raw: result
-          };
-        }
-        return { ok: false, summary: `[FAILED] ID: ${accountId} | No ticket in response.` };
-      } else if (res.status === 429) {
-        const wait = (attempt + 1) * 3000;
-        await new Promise(r => setTimeout(r, wait));
-        continue;
-      } else {
-        return { ok: false, summary: `[FAILED] ID: ${accountId} | HTTP ${res.status}` };
-      }
-    } catch (err) {
-      if (attempt === maxRetries - 1) {
-        return { ok: false, summary: `[ERROR] ID: ${accountId} | ${err.message}` };
-      }
-      await new Promise(r => setTimeout(r, 2000));
-    }
-  }
-  return { ok: false, summary: `[FAILED] ID: ${accountId} | Max retries (rate limited).` };
-}
-
-const commands = [
-  new SlashCommandBuilder()
-    .setName('genui')
-    .setDescription('Spawns the account generator panel')
-    .setDefaultMemberPermissions(0)
-    .toJSON()
-];
-
-async function registerCommands() {
-  const rest = new REST({ version: '10' }).setToken(TOKEN);
-  try {
-    console.log('Registering slash commands...');
-    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
-    console.log('Slash commands registered.');
-  } catch (err) {
-    console.error('Failed to register commands:', err);
-  }
-}
-
-client.once('ready', () => {
-  console.log(`Logged in as ${client.user.tag}`);
-});
-
-client.on('interactionCreate', async (interaction) => {
-  
-  if (interaction.isChatInputCommand() && interaction.commandName === 'genui') {
-    const embed = new EmbedBuilder()
-      .setTitle('Account Generator')
-      .setDescription('Click the button below to generate accounts.')
-      .setColor(0x0099FF);
-
-    const button = new ButtonBuilder()
-      .setCustomId('open_gen_modal')
-      .setLabel('Gen Accounts')
-      .setStyle(ButtonStyle.Primary);
-
-    const row = new ActionRowBuilder().addComponents(button);
-
-    await interaction.reply({ embeds: [embed], components: [row] });
-    return;
-  }
-
-  if (interaction.isButton() && interaction.customId === 'open_gen_modal') {
-    const modal = new ModalBuilder()
-      .setCustomId('gen_modal_submit')
-      .setTitle('Generate Accounts');
-
-    const amountInput = new TextInputBuilder()
-      .setCustomId('amount_input')
-      .setLabel('How many accounts? (1-20)')
-      .setStyle(TextInputStyle.Short)
-      .setMinLength(1)
-      .setMaxLength(2)
-      .setRequired(true)
-      .setPlaceholder('e.g., 5');
-
-    const firstActionRow = new ActionRowBuilder().addComponents(amountInput);
-    modal.addComponents(firstActionRow);
-
-    await interaction.showModal(modal);
-    return;
-  }
-
-  if (interaction.isModalSubmit() && interaction.customId === 'gen_modal_submit') {
-    const amountStr = interaction.fields.getTextInputValue('amount_input');
-    let amount = parseInt(amountStr);
-    
-    if (isNaN(amount) || amount < 1) amount = 1;
-    if (amount > 20) amount = 20;
-
-    // ACKNOWLEDGE THE INTERACTION IMMEDIATELY
-    await interaction.deferReply({ ephemeral: true });
-
-    fs.writeFileSync(ACCOUNTS_FILE, '');
-
-    const results = [];
-    for (let i = 0; i < amount; i++) {
-      const id = generateRandomId();
-      const r = await genAccount(id);
-      results.push(r);
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    const success = results.filter(r => r.ok).length;
-
-    const embed = new EmbedBuilder()
-      .setTitle('Generation Complete')
-      .setColor(success > 0 ? 0x4ade80 : 0xf87171)
-      .addFields(
-        { name: 'Requested', value: `${amount}`, inline: true },
-        { name: 'Success', value: `${success}`, inline: true },
-        { name: 'Failed', value: `${amount - success}`, inline: true }
-      )
-      .setTimestamp();
-
-    const files = [];
-    if (success > 0 && fs.existsSync(ACCOUNTS_FILE)) {
-      files.push(new AttachmentBuilder(ACCOUNTS_FILE, { name: `accounts_${interaction.user.username}.json` }));
-    }
-
-    await interaction.editReply({ embeds: [embed], files });
-  }
-});
-
-(async () => {
-  if (!TOKEN || !CLIENT_ID) {
-    console.error('Missing DISCORD_TOKEN or CLIENT_ID env var.');
-    process.exit(1);
-  }
-  await registerCommands();
-  client.login(TOKEN);
-})();
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+==> Your service is live 🎉
+==> 
+==> ///////////////////////////////////////////////////////////
+==> 
+==> Available at your primary URL https://toiken-bot-3.onrender.com
+==> 
+==> ///////////////////////////////////////////////////////////
+Registering slash commands...
+Slash commands registered.
+Logged in as acc gen 🤑🤑🤑🤑🤑🤑#5794
+(node:85) DeprecationWarning: The ready event has been renamed to clientReady to distinguish it from the gateway READY event and will only emit under that name in v15. Please use clientReady instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+(node:85) Warning: Supplying "ephemeral" for interaction response options is deprecated. Utilize flags instead.
