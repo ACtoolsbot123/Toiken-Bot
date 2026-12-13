@@ -1,7 +1,6 @@
 require('dotenv').config();
 
 // --- Render Web Service Fix ---
-// This tiny web server keeps Render happy so it doesn't shut down the bot.
 const http = require('http');
 http.createServer((req, res) => {
   res.write("Bot is online!");
@@ -106,6 +105,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName('gen')
     .setDescription('Generate accounts')
+    .setDefaultMemberPermissions(0) // <--- THIS MAKES IT PUBLIC FOR EVERYONE
     .addSubcommand(sub =>
       sub
         .setName('acc')
